@@ -241,8 +241,10 @@ def _add_end_of_line_labels(ax, pivot_df, colors, min_gap_frac=0.045):
     y_min, y_max = ax.get_ylim()
     min_gap = (y_max - y_min) * min_gap_frac
 
+    # A series that ends above the visible range (e.g. one excluded from the
+    # y-axis scaling) gets its label pinned just inside the top edge.
     endpoints = sorted(
-        ((pivot_df[col].iloc[-1], col, colors[col]) for col in pivot_df.columns),
+        ((min(pivot_df[col].iloc[-1], y_max - min_gap), col, colors[col]) for col in pivot_df.columns),
         key=lambda t: t[0],
     )
     adjusted = []
@@ -301,9 +303,23 @@ def generate_discovery_engine(db_path: str, output_path: str):
         if channel in pivot_df.columns and channel not in top_sites:
             top_sites.append(channel)
     pivot_df = pivot_df[top_sites]
+
+    # UNSCALED_CHANNELS: drawn, but ignored when choosing the y-axis range.
+    # aocr.org sends roughly 8x the visitors of every other channel
+    # (peak ~840 vs ~100 for reddit), so scaling to it flattens all the other
+    # lines against zero. Its line runs off the top and its label names its peak.
+    UNSCALED_CHANNELS = ['aocr.org']
+    scaled_cols = [c for c in pivot_df.columns if c not in UNSCALED_CHANNELS]
+    y_top = pivot_df[scaled_cols].max().max() * 1.1 if scaled_cols else None
+    offscale = {c: int(pivot_df[c].max()) for c in pivot_df.columns
+                if c in UNSCALED_CHANNELS and y_top and pivot_df[c].max() > y_top}
+
     # Series are each day's trailing-14-day value; the label carries the all-time
     # visitor-window total (non-overlapping windows) that decided the ranking.
-    pivot_df.columns = [f"{c} (all-time: {int(window_totals.get(c, 0))} visitor-windows)" for c in pivot_df.columns]
+    pivot_df.columns = [
+        f"{c} (all-time: {int(window_totals.get(c, 0))} visitor-windows"
+        + (f"; off scale, peak {offscale[c]})" if c in offscale else ")")
+        for c in pivot_df.columns]
     
     fig, ax = plt.subplots(figsize=(10, 6))
     colors = {}
@@ -314,6 +330,8 @@ def generate_discovery_engine(db_path: str, output_path: str):
     ax.set_title("Top Discovery Channels (ranked all-time; plotted as trailing 14 days)", fontsize=16, pad=20, fontweight='bold')
     ax.set_xlabel("Date", fontsize=12, labelpad=10)
     ax.set_ylabel("Unique visitors in trailing 14 days", fontsize=12, labelpad=10)
+    if y_top:
+        ax.set_ylim(0, y_top)
 
     import matplotlib.dates as mdates
     ax.xaxis.set_major_formatter(mdates.DateFormatter('%m-%d'))
